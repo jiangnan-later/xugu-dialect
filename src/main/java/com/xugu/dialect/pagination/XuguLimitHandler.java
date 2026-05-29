@@ -2,6 +2,8 @@ package com.xugu.dialect.pagination;
 
 import org.hibernate.dialect.pagination.LimitLimitHandler;
 import org.hibernate.query.spi.Limit;
+import org.hibernate.query.spi.QueryOptions;
+import org.hibernate.sql.ast.spi.ParameterMarkerStrategy;
 
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -32,11 +34,11 @@ public class XuguLimitHandler extends LimitLimitHandler {
             workingSql = workingSql.substring(0, matcher.start()).trim();
         }
 
-        final StringBuilder result = new StringBuilder(workingSql.length() + 32);
-        result.append(workingSql);
-
+        final StringBuilder result = new StringBuilder(workingSql.length() + 64);
         if (!lockClause.isEmpty()) {
-            result.append(' ').append(lockClause);
+            result.append("select * from (").append(workingSql).append(' ').append(lockClause).append(") xugu_lock_page");
+        } else {
+            result.append(workingSql);
         }
 
         if (hasFirstRow(limit)) {
@@ -46,6 +48,27 @@ public class XuguLimitHandler extends LimitLimitHandler {
         }
 
         return result.toString();
+    }
+
+    @Override
+    public String processSql(String sql, int parameterPositionStart, ParameterMarkerStrategy parameterMarkerStrategy, QueryOptions queryOptions) {
+        String processedSql = super.processSql(sql, parameterPositionStart, parameterMarkerStrategy, queryOptions);
+        final Matcher matcher = LOCK_CLAUSE_PATTERN.matcher(processedSql);
+        if (!matcher.find()) {
+            return processedSql;
+        }
+
+        String lockClause = processedSql.substring(matcher.start()).trim();
+        String workingSql = processedSql.substring(0, matcher.start()).trim();
+        final Matcher limitMatcher = Pattern.compile("\\s+limit\\s+\\?,\\?\\s*$", Pattern.CASE_INSENSITIVE).matcher(workingSql);
+        if (limitMatcher.find()) {
+            workingSql = workingSql.substring(0, limitMatcher.start()).trim();
+            return "select * from (" + workingSql + ' ' + lockClause + ") xugu_lock_page limit "
+                    + getMaxOrLimit(queryOptions.getLimit())
+                    + " offset "
+                    + getFirstRow(queryOptions.getLimit());
+        }
+        return processedSql;
     }
 
     @Override
